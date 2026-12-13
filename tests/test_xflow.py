@@ -207,17 +207,22 @@ class Workflow(unittest.TestCase):
     def test_legacy_wrappers_detect_non_git_writes(self):
         env = dict(self.env, FAKE_MODE="write")
         env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env["PATH"]
-        shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        # Prefer the runner's PowerShell host, with Windows PowerShell as fallback.
+        shell = shutil.which("pwsh.exe") or (
+            Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        )
+        env["POWERSHELL_TELEMETRY_OPTOUT"] = "1"
+        env["POWERSHELL_UPDATECHECK"] = "Off"
         for family, role in [("codex", "astra"), ("claude", "architect"), ("gemini", "reviewer")]:
             with self.subTest(family=family):
                 target = self.work / "existing.txt"
                 target.write_bytes(b"original")
                 result = subprocess.run(
-                    [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                    [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
                      self.scripts / f"invoke-{family}.ps1", "-Project", self.project,
                      "-WorkDir", self.work, "-TaskId", "example", "-Role", role,
                      "-PromptFile", self.prompt, "-TimeoutSec", "10"],
-                    env=env, cwd=self.work, capture_output=True, timeout=20,
+                    env=env, cwd=self.work, stdin=subprocess.DEVNULL, capture_output=True, timeout=20,
                 )
                 self.assertEqual(target.read_bytes(), b"modified")
                 self.assertEqual(result.returncode, 6, result.stdout + result.stderr)
