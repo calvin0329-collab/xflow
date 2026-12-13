@@ -53,10 +53,10 @@ class Workflow(unittest.TestCase):
             if name != "codex":
                 self.env[name.upper() + "_EXE"] = str(executable)
 
-    def cli(self, *args, code=0, mode="ok"):
+    def cli(self, *args, code=0, mode="ok", cwd=None):
         result = subprocess.run(
             [sys.executable, self.scripts / "xflow.py", *args],
-            cwd=self.base, env=dict(self.env, FAKE_MODE=mode), timeout=15,
+            cwd=cwd or self.base, env=dict(self.env, FAKE_MODE=mode), timeout=15,
             capture_output=True, encoding="utf-8",
         )
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
@@ -88,6 +88,70 @@ class Workflow(unittest.TestCase):
                 self.assertEqual(skill.read_bytes(), (ROOT / "skill/SKILL.md").read_bytes())
             self.assertFalse((self.base / ".gemini").exists())
             self.assertFalse(self.capture.exists())
+
+    def test_shortcuts_from_nested_directory(self):
+        self.cli("init", cwd=self.project)
+        nested = self.project / "nested folder"
+        nested.mkdir()
+        self.assertIn(str(self.project), self.cli("status", cwd=nested))
+        self.cli("dispatch", "codex:sol", "--task-id", "sample",
+                 "--prompt-file", self.prompt.name, cwd=nested)
+        self.assertEqual(self.row()[2], "codex:sol")
+        self.assertIn("codex:sol", self.cli("stats", cwd=nested))
+        reviews = self.project / ".agents/REVIEWS.md"
+        reviews.write_text("Categories: compat, test\nCategories: test\n", encoding="utf-8")
+        self.assertIn("test=2", self.cli("evolve", cwd=nested))
+        (nested / ".git").mkdir()
+        self.cli("dispatch", "codex:sol", "--task-id", "other",
+                 "--prompt-file", self.prompt.name, cwd=nested, code=3)
+        self.assertEqual(self.row()[2], "codex:sol")
+
+    def test_review_enforces_family_role_and_readonly(self):
+        self.cli("init", "--path", self.project)
+        opts = ["--task-id", "sample", "--prompt-file", self.prompt.name]
+        self.cli("review", "codex:astra", "--author", "codex:sol", *opts, cwd=self.project, code=3)
+        self.cli("review", "claude:fixer", "--author", "codex:sol", *opts, cwd=self.project, code=3)
+        self.cli("review", "gemini:reviewer", "--author", "claude:fixer", "--model",
+                 "claude-sonnet-5-5-medium", *opts, cwd=self.project, code=3)
+        self.assertFalse(self.capture.exists())
+        self.cli("review", "claude:reviewer", "--author", "codex:sol", *opts,
+                 mode="write", cwd=self.project, code=6)
+        self.assertIn("READONLY_VIOLATION", self.usage.read_text(encoding="utf-8"))
+        self.assertTrue((self.project / "existing.txt").exists())
+
+    def test_foreign_task_file_does_not_enable_dispatch(self):
+        (self.project / ".agents").mkdir()
+        (self.project / ".agents/TASKS.md").write_bytes(b"unrelated")
+        self.cli("dispatch", "codex:sol", "--task-id", "sample", "--prompt-file",
+                 self.prompt.name, cwd=self.project, code=3)
+        self.assertFalse(self.capture.exists())
+
+    def test_status_no_initialization(self):
+        self.assertIn("not initialized", self.cli("status", cwd=self.project))
+        self.assertFalse((self.project / ".agents").exists())
+        self.assertFalse(self.capture.exists())
+
+    def test_doctor_rejects_missing_tasks(self):
+        self.cli("init", "--update", cwd=self.project)
+        self.assertIn("TASKS.md", self.cli("doctor", cwd=self.project, code=3))
+
+    def test_no_shell_allowed_for_claude_review(self):
+        self.invoke("claude", "reviewer")
+        args = json.loads(self.capture.read_bytes())["args"]
+        deny = args.index("--disallowedTools")
+        self.assertFalse(any(tool.startswith("Bash") for tool in args[:deny]))
+        self.assertIn("Bash", args[deny:])
+
+    def test_external_gemini_prompt_is_isolated(self):
+        (self.project / "unrelated.txt").write_bytes(b"private")
+        self.invoke("gemini", "reviewer")
+        data = json.loads(self.capture.read_bytes())
+        args = data["args"]
+        extra = Path(args[args.index("--add-dir") + 1])
+        self.assertNotEqual(extra, self.project)
+        self.assertEqual(data["shared"], ["prompt.md"])
+        self.assertEqual(data["prompt"], self.prompt.read_text(encoding="utf-8"))
+        self.assertFalse(extra.exists())
 
     def test_init_twice_preserves_local_files(self):
         for name in (".agents/TASKS.md", "CLAUDE.md"):

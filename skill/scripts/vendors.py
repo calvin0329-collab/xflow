@@ -14,6 +14,39 @@ ROLES = {
     "claude": ("architect", "reviewer", "fixer"),
     "gemini": ("neon", "carbon", "reviewer"),
 }
+SEATS = {f"{family}:{role}" for family, roles in ROLES.items() for role in roles}
+MODEL_ID = re.compile(r"[\w][\w.:/-]*")
+
+
+def override_path():
+    home = Path.home().resolve()
+    path = home / ".xflow" / "models.json"
+    if path.resolve() != path:
+        raise ValueError("Refusing redirected user model configuration")
+    return path
+
+
+def validate_override(seat, value):
+    if seat not in SEATS:
+        raise ValueError("Unsupported seat for model override")
+    if not isinstance(value, str) or not MODEL_ID.fullmatch(value):
+        raise ValueError("Invalid model identifier")
+    if seat.startswith("gemini:") and value.rsplit("-", 1)[-1].lower() in EFFORTS:
+        raise ValueError("Use a Gemini base model ID without an effort suffix")
+
+
+def overrides():
+    path = override_path()
+    if not path.exists():
+        return {}
+    if not path.is_file() or path.stat().st_nlink != 1:
+        raise ValueError("Expected a regular user models.json file")
+    data = json.loads(path.read_text("utf-8-sig"))
+    if not isinstance(data, dict):
+        raise ValueError("User models.json must map seat names to model IDs")
+    for seat, value in data.items():
+        validate_override(seat, value)
+    return data
 
 
 def discover(name):
@@ -51,11 +84,15 @@ def discover(name):
     return None
 
 
-def _config(a):
+def _config(a, settings=None):
     if a.role not in ROLES.get(a.family, ()):
         raise ValueError(f"Unsupported seat: {a.family}:{a.role}")
+    settings = overrides() if settings is None else settings
     try:
         cfg = json.loads(MODELS.read_text(encoding="utf-8-sig"))[a.family][a.role]
+        seat = f"{a.family}:{a.role}"
+        if seat in settings:
+            cfg["base" if a.family == "gemini" else "model"] = settings[seat]
         effort = a.effort or cfg["default_effort"]
         if a.family == "gemini":
             if not isinstance(cfg["efforts"], list) or effort not in cfg["efforts"]:
@@ -74,7 +111,7 @@ def _config(a):
     except (KeyError, TypeError) as exc:
         raise ValueError(f"Invalid {a.family}:{a.role} entry in models.json") from exc
     model = a.model or model
-    if not isinstance(model, str) or not re.fullmatch(r"[\w][\w.:/-]*", model):
+    if not isinstance(model, str) or not MODEL_ID.fullmatch(model):
         raise ValueError("Invalid model identifier")
     if effort not in EFFORTS:
         raise ValueError(f"Unsupported effort: {effort}")
@@ -110,11 +147,9 @@ def _codex(a, model, effort, sandbox, result):
 
 def _claude(a, model, effort, readonly):
     tools = ["Read", "Grep", "Glob"]
-    if readonly:
-        allowed = tools + [f"Bash(git {cmd}:*)" for cmd in ("status", "diff", "log", "show")]
-    else:
-        tools.extend(["Edit", "Write"])
-        allowed = [*tools, "Bash"]
+    if not readonly:
+        tools.extend(["Edit", "Write", "Bash"])
+    allowed = tools
     if a.allowed_tools:
         if any(t.startswith("-") or (readonly and t not in allowed) for t in a.allowed_tools):
             raise ValueError("Invalid tool override for this seat")
@@ -123,9 +158,9 @@ def _claude(a, model, effort, readonly):
             "--no-session-persistence", "--allowedTools", *allowed]
     if not a.use_user_config:
         args.extend(["--strict-mcp-config", "--disable-slash-commands",
-                     "--setting-sources", "project", "--tools", *tools, "Bash"])
+                     "--setting-sources", "project", "--tools", *tools])
     if readonly:
-        args.extend(["--disallowedTools", "Edit", "Write", "NotebookEdit"])
+        args.extend(["--disallowedTools", "Bash", "Edit", "Write", "NotebookEdit"])
     else:
         args.extend(["--permission-mode", "acceptEdits"])
     return args
@@ -148,8 +183,20 @@ def _gemini(a, model, readonly, batch):
     return [*args, "-p", prompt]
 
 
+def check_batch(argv):
+    # Windows can invoke cmd.exe implicitly for batch launchers, even with shell=False.
+    batch = os.name == "nt" and Path(argv[0]).suffix.lower() in (".cmd", ".bat")
+    if batch and any(re.search(r'["%&|<>!^\r\n]', arg) for arg in argv):
+        raise ValueError("Unsafe batch argument. Use a native executable or simpler paths.")
+
+
 def prepare(a, result):
     cfg, model, effort = _config(a)
+    if getattr(a, "action", None) in ("dispatch", "review"):
+        # A CLI can expose other vendors' models. A seat label alone is insufficient.
+        prefix = {"codex": "gpt-", "gemini": "gemini-", "claude": "claude-"}[a.family]
+        if not model.lower().startswith(prefix):
+            raise ValueError(f"Expected a {prefix} model for {a.family}. Check models list.")
     name = "agy" if a.family == "gemini" else a.family
     exe = discover(name)
     if not exe:
@@ -169,9 +216,7 @@ def prepare(a, result):
         else:
             args = _gemini(a, model, readonly, batch)
     argv = [exe, *args]
-    # Windows can invoke cmd.exe implicitly for batch launchers, even with shell=False.
-    if batch and any(re.search(r'["%&|<>!^\r\n]', arg) for arg in argv):
-        raise ValueError("Unsafe batch argument. Use a native executable or simpler paths.")
+    check_batch(argv)
     return argv, readonly, model, effort
 
 

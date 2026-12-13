@@ -13,32 +13,58 @@ A fresh session can lose an author's assumptions while retaining the same model'
 
 ## Install
 
-Run from the root of a local xflow checkout. Keep the checkout in place.
+Run from the root of a local xflow checkout. Keep the checkout and Python installation in place. The user command points to both. [Roadmap and milestones](ROADMAP.md)
 
 ### Windows PowerShell
 
 ```powershell
 .\install.ps1
-& "$env:XMODEL_HOME\scripts\init-project.ps1" -Path "$HOME\Sample Project"
+xflow doctor
+xflow init --path "$HOME\Sample Project"
 ```
 
-The PowerShell installer sets `XMODEL_HOME`. You can also run the Python commands directly with `python` and the path to `skill/scripts/xflow.py`.
+The PowerShell installer sets `XMODEL_HOME` and adds the launcher to this session. To use it in future sessions, add `$HOME\.xflow\bin` to your user PATH. You can also run the Python commands directly with `python` and the path to `skill/scripts/xflow.py`.
 
 ### macOS and Linux
 
 ```sh
 python3 skill/scripts/xflow.py install
 export XMODEL_HOME="$PWD/skill"
-python3 "$XMODEL_HOME/scripts/xflow.py" init-project --path "$HOME/Sample Project"
+export PATH="$HOME/.xflow/bin:$PATH"
+xflow doctor
+xflow init --path "$HOME/Sample Project"
 ```
 
-To reuse the variable in new shells, set it to the absolute skill path in your shell profile. From the checkout, `sh xflow.sh` accepts the same subcommands.
+To reuse the command in new shells, add the PATH export to your shell profile and set XMODEL_HOME to the absolute skill path. From the checkout, `sh xflow.sh` accepts the same subcommands. The installer preserves conflicting launchers and does not edit shell profiles.
 
 The installer reports available CLIs and links the skill into `~/.claude/skills/` and into the corresponding skills directories for existing `~/.codex/` and `~/.gemini/` homes. It uses Windows junctions or POSIX symlinks. If linking fails, it attempts a copy. Linked installs follow checkout updates. Move an outdated copy or conflicting installation aside yourself before reinstalling.
 
 **Compatibility.** The installed skill name and directory remain `xmodel-workflow`. Existing `XMODEL_HOME`, PowerShell entry points, `xmodel:begin` and `xmodel:end` markers and usage rows remain usable. The old `-AllowTrackedLogs` bypass is removed.
 
 ## Quick start
+
+From your own project, run `xflow init` once. The shortcuts look upwards for the nearest `.agents/TASKS.md` or Git boundary, falling back to the current directory. To select a different root use `init --path DIR` or `--project DIR` on project commands. Dispatch and review require a task file and an ordered rules block. Installation alone does not activate a project or start any model.
+
+| Command | Behavior |
+|---|---|
+| `xflow doctor` | Offline checks for Python, Git, vendor executables, launcher, skills, model settings and project safety. Optional missing tools and uninitialized projects produce warnings. Broken configuration and unsafe initialized Git logs return 3. This does not test login. |
+| `xflow status` | Show tasks in the standard task table and local log availability. |
+| `xflow stats --since 2026-01-01` | Read the project's usage ledger. The date filter is optional. |
+| `xflow evolve` | Show the same statistics plus review categories across all dates. Changes to routing remain a human decision. |
+
+### Choose models for this user
+
+```sh
+xflow models list
+xflow models check --family codex
+xflow models update codex:astra gpt-6.3-astra
+```
+
+`list` is offline. Only `check` queries installed catalog commands, which may use the network. Local help confirmed `codex debug models` and `agy models`. The first returns JSON and the second prints tab-separated entries. Claude is unverified because there is no confirmed catalog command here. Suggestions compare numeric generations within the same model variant. Listing does not guarantee permission to run a model.
+
+The update above previews an example. After confirming availability, add `--apply` to persist it in `~/.xflow/models.json`. Restore defaults with `xflow models update codex:astra --reset --apply`. Gemini overrides take a base ID without the effort suffix. A one-run `--model` takes precedence over a user choice and then the bundled ID. These settings apply across projects for this user. Usage and prompts stay project-local.
+
+### Coordinate a change
 
 Open your initialized project in Claude Code and try this request.
 
@@ -59,16 +85,15 @@ Initialization creates missing templates and pointers, manages a single rules bl
 For a manual dispatch, first prepare the task and review files from the templates. Run these commands at the project root, **one step at a time**. The first two call paid or quota-limited services.
 
 ```sh
-runner="$XMODEL_HOME/scripts/xflow.py"
-python3 "$runner" invoke-codex --project . --task-id example --role sol --prompt-file .agents/prompts/example.md
+xflow dispatch codex:sol --task-id example --prompt-file .agents/prompts/example.md
 # Check the tests and include the actual diff in the review prompt before continuing.
-python3 "$runner" invoke-gemini --project . --task-id example-review --role reviewer --prompt-file .agents/prompts/example-review.md
-python3 "$runner" firstpass --usage .agents/USAGE.md
+xflow review gemini:reviewer --author codex:sol --task-id example-review --prompt-file .agents/prompts/example-review.md
+xflow stats
 ```
 
 Use `--work-dir` for a separate checkout. Relative prompt paths resolve from `--project`, where logs are stored. Keep Gemini review prompts inside the work directory. Use `--timeout-sec` for a hard deadline. See [the coordinator guide](skill/SKILL.md) and [full rules](skill/RULES.md) for role selection, levels, quota fallback and review prompts.
 
-L1 changes need only deterministic checks. The sole same-family review exception is L2 backend Sol → Astra with passing coverage, a fresh context and an adversarial diff-only review. L3 always needs another family.
+The shortcuts require recognizable model prefixes (`gpt-`, `gemini-`, `claude-`). Review forces read-only mode, checks the declared author family and requires a different family's reviewer or Astra. The coordinator must supply the actual author. L1 changes need only deterministic checks. The sole same-family review exception is L2 backend Sol → Astra with passing coverage, a fresh context and an adversarial diff-only review. Use the existing low-level invocation for that exception. L3 always needs another family.
 
 ## Dispatch exit codes
 
@@ -87,6 +112,7 @@ L1 changes need only deterministic checks. The sole same-family review exception
 - Use trusted projects and prompts. Vendors may send project content to external services. xflow never manages login or credentials. Review permissions before running a writer. Gemini writers use `--sandbox` with `--dangerously-skip-permissions`, which auto-approves tool requests.
 - In Git projects, dispatch refuses unsafe usage or run logs. Never commit credentials, tokens, `.agents/USAGE.md` or `.agents/runs/`. Inspect prompts, diffs, handoffs and copied answers before sharing.
 - Read-only checks compare files before and after a run. They can miss temporary changes or writes outside monitored directories. Concurrent writers can cause false alarms. Use isolated worktrees. xflow never auto-reverts.
+- Claude read-only seats disallow Bash. Include the diff in the review prompt. When a Gemini prompt is outside the work directory, xflow shares only a temporary copy in a private directory. Include any necessary context inline.
 - The coordinator must obtain explicit user approval before trading, deploying, pushing, publishing or deleting anything. These are workflow rules. A vendor's own sandbox determines what its tools can do.
 - CLI output and model names vary. Missing telemetry appears as `?` or `n/a`. Windows batch launchers can reject special characters in arguments. Use a native executable or simpler paths.
 - **Routing depends on your own usage data.** First pass means no logged repair suffix for a task in the selected window. The first eligible executor gets credit, excluding review, quota and login rows. Even a failed task can count as a first pass if no repair is logged. Incomplete history can inflate rates. The command reports calls, tasks, first-pass rate, average tokens on successful calls (missing counts treated as zero for compatibility), failures and quota hits. Use `--since YYYY-MM-DD` to limit the window. There is no automatic rerouting.
