@@ -1,0 +1,18 @@
+{
+  "_comment": "Single source of truth for model ids. Update here when a vendor ships a new model; xflow reads this file.",
+  "codex": {
+    "sol":   { "model": "gpt-6.2-sol",   "sandbox": "workspace-write", "default_effort": "medium" },
+    "astra": { "model": "gpt-6.2-astra", "sandbox": "read-only",       "default_effort": "medium" }
+  },
+  "claude": {
+    "architect": { "model": "claude-opus-5-5",   "write": false, "default_effort": "high" },
+    "reviewer":  { "model": "claude-sonnet-5-5", "write": false, "default_effort": "medium" },
+    "fixer":     { "model": "claude-sonnet-5-5", "write": true,  "default_effort": "medium" }
+  },
+  "gemini": {
+    "carbon":   { "base": "gemini-4-carbon",   "write": true,  "default_effort": "medium", "efforts": ["low", "medium", "high"] },
+    "neon":     { "base": "gemini-4-neon",     "write": true,  "default_effort": "medium", "efforts": ["low", "medium", "high", "xhigh"] },
+    "hydrogen": { "base": "gemini-4-hydrogen", "write": true,  "default_effort": "low",    "efforts": ["low", "medium", "high", "xhigh"] },
+    "reviewer": { "base": "gemini-4-carbon",   "write": false, "default_effort": "medium", "efforts": ["low", "medium", "high"] }
+  }
+}
