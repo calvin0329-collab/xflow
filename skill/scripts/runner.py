@@ -8,6 +8,8 @@ import stat
 import subprocess
 import sys
 import time
+import tempfile
+import shutil
 from datetime import datetime
 
 from project import local, secure_logs
@@ -92,6 +94,16 @@ def invoke(a):
     a.prompt_file = (root / a.prompt_file).resolve(strict=True)
     if not root.is_dir() or not a.work_dir.is_dir() or not a.prompt_file.is_file():
         raise ValueError("Expected project and work directories and a prompt file")
+    if a.family == "gemini" and not a.prompt_file.is_relative_to(a.work_dir):
+        # agy grants directory access, so share a private copy of just this prompt.
+        with tempfile.TemporaryDirectory(prefix="xflow-prompt-") as tmp:
+            a.prompt_file = shutil.copyfile(a.prompt_file, Path(tmp).resolve() / "prompt.md")
+            return _dispatch(a)
+    return _dispatch(a)
+
+
+def _dispatch(a):
+    root = a.project
     usage = local(root, ".agents/USAGE.md")
     runs = local(root, ".agents/runs")
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")

@@ -4,5 +4,9 @@ $skill = Join-Path $PSScriptRoot 'skill'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($env:OS -eq 'Windows_NT') {
     [Environment]::SetEnvironmentVariable('XMODEL_HOME', $skill, 'User')
+    $bin = Join-Path $HOME '.xflow\bin'
+    if (($env:Path -split ';') -notcontains $bin) {
+        $env:Path = "$bin;$env:Path"
+    }
 }
 $env:XMODEL_HOME = $skill

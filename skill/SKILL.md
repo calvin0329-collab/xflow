@@ -11,6 +11,10 @@ The command examples below omit the prefix `python3 "$XMODEL_HOME/scripts/xflow.
 
 ## Setup check
 
+When the user command is on PATH, run `xflow doctor` and `xflow models list` offline. Run `xflow models check` only when catalog access is intended. User model choices in `~/.xflow/models.json` take precedence over bundled IDs. Never use `models update --apply` without explicit user approval.
+
+Use `xflow init` once at the intended project root. Use `xflow status` to verify the detected root before dispatch. Use `xflow dispatch <family:role> --task-id <id> --prompt-file <path>` for execution and `xflow review <family:role> --author <family:role> --task-id <id>-review --prompt-file <path>` for cross-family review. Keep the low-level commands below for explicit advanced options and the documented L2 exception. Use `xflow stats` or `xflow evolve` to inspect local evidence.
+
 Ensure `XMODEL_HOME` points to the skill directory containing `scripts/models.json`. Install from the checkout with `install.ps1` on Windows or `python3 skill/scripts/xflow.py install` on POSIX and export the reported path. Check available CLIs (`codex`, `claude`, `agy`). Respect `CLAUDE_EXE` and `AGY_EXE` overrides. Never handle credentials or login yourself.
 
 ## 1. Init

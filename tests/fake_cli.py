@@ -13,6 +13,11 @@ capture = Path(os.environ["FAKE_CAPTURE"])
 data = {"cwd": str(Path.cwd()), "args": args}
 if vendor != "agy":
     data["prompt"] = sys.stdin.read()
+elif "--add-dir" in args:
+    extra = Path(args[args.index("--add-dir") + 1])
+    data["shared"] = [p.name for p in extra.iterdir()]
+    if (extra / "prompt.md").exists():
+        data["prompt"] = (extra / "prompt.md").read_text(encoding="utf-8")
 capture.write_text(json.dumps(data), encoding="utf-8")
 
 if mode == "late":
